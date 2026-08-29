@@ -1,1 +1,0 @@
-../Fun-ASR-GGUF/hot.txt

@@ -12,3 +12,7 @@ audio_tower.*
 bench_fleurs.py
 test_simplification.py
 input.mp3
+*.srt
+*.json
+!model/preprocessor*.json
+hot.txt
