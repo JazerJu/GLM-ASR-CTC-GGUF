@@ -1,8 +1,17 @@
-torch
-transformers
-onnx
-onnxruntime
-librosa
-soundfile
+# ==================== 推理依赖 ====================
+onnxruntime            # CPU；GPU 换成 onnxruntime-gpu 或 onnxruntime-directml
 numpy
-pypinyin
+soundfile
+librosa                # 重采样
+pypinyin               # 热词的音素级模糊匹配
+srt                    # SRT 字幕读写
+transformers           # 只用特征提取与 tokenizer
+# ffmpeg 需系统安装：https://ffmpeg.org/download.html
+# llama.cpp 的动态库放进 glm_asr_ctc/bin/（LLM 解码器）
+
+# ==================== 导出依赖（跑 01-05 才需要）====================
+torch>=2.4
+onnx
+safetensors
+gguf                   # 04 步写 GGUF 元数据
+# llama.cpp 需另行编译，供第 4、5 步使用：https://github.com/ggml-org/llama.cpp

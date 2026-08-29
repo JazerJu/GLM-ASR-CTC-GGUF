@@ -10,7 +10,22 @@ CTC_HEAD_REPO = "JazerJu/glm-asr-ctc"
 GGUF_REPO_ROOT = Path(os.environ.get("LLAMA_CPP_DIR", "/data/推理框架/llama.cpp"))
 CONVERT_HF_TO_GGUF = GGUF_REPO_ROOT / "convert_hf_to_gguf.py"
 DECODER_GGUF_FP16 = EXPORT_DIR / "GLM-ASR-Nano-Decoder.fp16.gguf"
+DECODER_GGUF_Q5 = EXPORT_DIR / "GLM-ASR-Nano-Decoder.q5_k_m.gguf"
+LLAMA_QUANTIZE = GGUF_REPO_ROOT / "build" / "bin" / "llama-quantize"
 DECODER_HF_DIR = EXPORT_DIR / "GLM-ASR-Llama-Decoder"
+
+# ── 运行时用的产物（glm_asr_ctc 包从这里取；d94d145 的 release cleanup 把这几个
+#    删掉了，但包里还在 import，导致仓库在 import 阶段就崩）────────────────
+# 注意不要照抄历史版本的值：那时指的是 warmup checkpoint 和 tokens.txt，
+# 现在发布的是 Final134k 和 tokens-phase2.txt。
+ONNX_ENCODER_PATH = EXPORT_DIR / "GLM-ASR-Encoder.q4.onnx"
+ONNX_PROJECTOR_PATH = EXPORT_DIR / "GLM-ASR-Projector.fp16.onnx"
+ONNX_CTC_PATH = EXPORT_DIR / "GLM-ASR-CTC-Final134k.q4.onnx"
+TOKENS_PATH = EXPORT_DIR / "tokens-phase2.txt"
+HOTWORDS_PATH = PROJECT_DIR / "hot.txt"
+TEST_AUDIO_PATH = PROJECT_DIR / "input.mp3"
+# 仅供 ensure_cudnn_path 兜底；机器不同就设 BENCH_CUDNN_LIB，别依赖这个默认值
+VENV_DIR = Path(os.environ.get("GLM_CTC_VENV", PROJECT_DIR / ".venv"))
 
 
 def resolve_snapshot(repo_id: str, env_var: str = "") -> Path:

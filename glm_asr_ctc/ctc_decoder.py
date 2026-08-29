@@ -11,7 +11,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import onnxruntime
-import torch
 
 from .hotword.hot_phoneme import PhonemeCorrector
 from .integrator import ResultIntegrator
@@ -182,10 +181,18 @@ class CTCDecoder:
         self.last_logits = logits.astype(np.float32, copy=False) if keep_logits else None
 
         k = min(max(1, int(top_k or DEFAULT_CTC_TOPK)), logits.shape[-1])
-        logits_t = torch.from_numpy(logits).float()
-        log_probs = torch.log_softmax(logits_t, dim=-1)
-        topk_log_probs, topk_indices = log_probs.topk(k, dim=-1)
-        return topk_log_probs.cpu().numpy(), topk_indices.cpu().numpy().astype(np.int64, copy=False)
+        # 纯 numpy 的 log_softmax + top-k。这里原本只为两行调用就 import 了
+        # PyTorch，使整个 ONNX 运行时被迫依赖它 —— 而导出 ONNX 的意义正是
+        # 运行时不需要 PyTorch。数值等价（都先减逐行最大值做稳定化），
+        # 返回按降序排列，与 topk 的语义一致。
+        x = logits.astype(np.float32, copy=False)
+        x = x - x.max(axis=-1, keepdims=True)
+        log_probs = x - np.log(np.exp(x).sum(axis=-1, keepdims=True))
+        idx = np.argpartition(-log_probs, k - 1, axis=-1)[..., :k]
+        vals = np.take_along_axis(log_probs, idx, axis=-1)
+        order = np.argsort(-vals, axis=-1)
+        return (np.take_along_axis(vals, order, axis=-1),
+                np.take_along_axis(idx, order, axis=-1).astype(np.int64, copy=False))
 
     def _greedy_decode(self, top1_indices: np.ndarray, top1_probs: Optional[np.ndarray] = None) -> Tuple[str, List[CTCResult]]:
         ids = top1_indices.astype(np.int64, copy=False).tolist()

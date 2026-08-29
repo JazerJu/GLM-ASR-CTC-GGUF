@@ -28,7 +28,19 @@ logger = setup_logging()
 
 from .hotword import CorrectionResult, PhonemeCorrector
 from .hotword_simple import HotwordMatch, HotwordMatcher, load_hotwords
-from .inference import GLMASRCTCInference
+
+
+def __getattr__(name):
+    """惰性导入 PyTorch 参考实现。
+
+    inference.GLMASRCTCInference 是 torch 路径，只在导出/对拍时用。ONNX 部署
+    （engine.GLMASREngine）不该因为它而强制依赖 torch —— 导出 ONNX 的全部意义
+    就是运行时不装 2.5GB 的 PyTorch。放在这里按需加载，import 本包不再触发。
+    """
+    if name == "GLMASRCTCInference":
+        from .inference import GLMASRCTCInference as _cls
+        return _cls
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "GLMASRCTCInference",

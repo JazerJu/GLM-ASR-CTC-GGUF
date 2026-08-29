@@ -1,4 +1,5 @@
 model/
+!model/tokens*.txt
 *.onnx
 *.onnx.data
 *.gguf
@@ -9,10 +10,12 @@ __pycache__/
 logs/
 ctc-trained/
 audio_tower.*
+*.srt
+model/*.json
+!model/preprocessor*.json
+
+# 开发中间产物（上次 release cleanup 已 untrack，别再收进来）
+ctc_forcealign*.json
+ctc_logprobs.json
 bench_fleurs.py
 test_simplification.py
-input.mp3
-*.srt
-*.json
-!model/preprocessor*.json
-hot.txt

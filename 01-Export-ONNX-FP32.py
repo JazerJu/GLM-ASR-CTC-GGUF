@@ -1,24 +1,53 @@
 #!/usr/bin/env python3
-"""Export our GLM-ASR CTC head to fp32 ONNX + tokens table.
+"""Export all fp32 ONNX from public weights in one pass.
 
-Weights and config come from the public HF repo (JazerJu/glm-asr-ctc, step
-134140); the tokenizer comes from the official zai-org model. Produces
-model/GLM-ASR-CTC-Final134k.fp32.onnx and model/tokens-phase2.txt.
+[1/3] encoder + projector  <- official zai-org/GLM-ASR-Nano-2512 snapshot
+[2/3] CTC head fp32        <- JazerJu/glm-asr-ctc safetensors (step 134140)
+[3/3] tokens-phase2.txt    <- official tokenizer
+
+Env overrides: GLM_ASR_MODEL_DIR, GLM_CTC_HEAD_DIR.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from safetensors.torch import load_file
+from transformers import AutoModel, AutoProcessor, AutoTokenizer
 
-from export_config import CTC_HEAD_REPO, EXPORT_DIR, MODEL_ID, resolve_snapshot
+from export_config import CTC_HEAD_REPO, EXPORT_DIR, MODEL_ID, glm_asr_model_dir, resolve_snapshot
+
+ONNX_ENCODER = EXPORT_DIR / "GLM-ASR-Encoder.fp32.onnx"
+ONNX_PROJECTOR = EXPORT_DIR / "GLM-ASR-Projector.fp16.onnx"
+ONNX_CTC = EXPORT_DIR / "GLM-ASR-CTC-Final134k.fp32.onnx"
+TOKENS_PATH = EXPORT_DIR / "tokens-phase2.txt"
+
+
+class AudioTowerOnly(torch.nn.Module):
+    def __init__(self, audio_tower):
+        super().__init__()
+        self.audio_tower = audio_tower
+
+    def forward(self, input_features):
+        return self.audio_tower(input_features).last_hidden_state
+
+
+class ProjectorOnly(torch.nn.Module):
+    def __init__(self, projector, intermediate_size):
+        super().__init__()
+        self.projector = projector
+        self.intermediate_size = intermediate_size
+
+    def forward(self, hidden_states):
+        b = hidden_states.shape[0]
+        x = hidden_states.reshape(b, -1, self.intermediate_size)
+        return self.projector(x)
 
 
 class TransformerBlock(nn.Module):
@@ -87,18 +116,44 @@ def write_token_table(tokenizer, vocab_size, blank_id, out_path: Path):
             f.write(f"{json.dumps(token_text, ensure_ascii=False)}\t{idx}\n")
 
 
-def main() -> int:
-    p = argparse.ArgumentParser()
-    p.add_argument("--head-dir", type=Path, default=None,
-                   help="local dir with ctc_head.safetensors + config.json "
-                        "(default: HF snapshot of " + CTC_HEAD_REPO + ")")
-    p.add_argument("--output-onnx", type=Path,
-                   default=EXPORT_DIR / "GLM-ASR-CTC-Final134k.fp32.onnx")
-    p.add_argument("--output-tokens", type=Path,
-                   default=EXPORT_DIR / "tokens-phase2.txt")
-    args = p.parse_args()
+def export_encoder(model_dir: Path):
+    processor = AutoProcessor.from_pretrained(str(model_dir), trust_remote_code=True, local_files_only=True)
+    dummy_features = processor(
+        np.zeros(16000 * 5, dtype=np.float32), sampling_rate=16000, return_tensors="pt"
+    ).input_features
 
-    head_dir = args.head_dir or resolve_snapshot(CTC_HEAD_REPO, "GLM_CTC_HEAD_DIR")
+    model = AutoModel.from_pretrained(
+        str(model_dir), trust_remote_code=True, torch_dtype=torch.float32,
+        local_files_only=True, attn_implementation="eager",
+    ).eval()
+    for param in model.parameters():
+        param.requires_grad = False
+
+    intermediate_size = model.config.audio_config.intermediate_size
+    hidden_size = model.config.audio_config.hidden_size
+
+    print("  [1/3] encoder fp32 (dynamo)...")
+    with torch.no_grad():
+        torch.onnx.export(
+            AudioTowerOnly(model.audio_tower).eval(), (dummy_features,), str(ONNX_ENCODER),
+            input_names=["input_features"], output_names=["enc_output"],
+            dynamic_axes={"input_features": {0: "batch", 2: "time"}, "enc_output": {0: "batch", 1: "frames"}},
+            opset_version=18, dynamo=True,
+        )
+
+    print("  [2/3] projector fp16...")
+    with torch.no_grad():
+        torch.onnx.export(
+            ProjectorOnly(model.multi_modal_projector, intermediate_size).half().eval(),
+            (torch.randn(1, 375, intermediate_size, dtype=torch.float16),), str(ONNX_PROJECTOR),
+            input_names=["enc_output"], output_names=["audio_embd"],
+            dynamic_axes={"enc_output": {0: "batch", 1: "frames"}, "audio_embd": {0: "batch", 1: "frames"}},
+            opset_version=18, dynamo=False,
+        )
+    print(f"  encoder {ONNX_ENCODER.stat().st_size/2**20:.0f} MiB (+.data), projector {ONNX_PROJECTOR.stat().st_size/2**20:.0f} MiB")
+
+
+def export_ctc(head_dir: Path):
     cfg = json.loads((head_dir / "config.json").read_text())
     head = CTCDecoder(
         encoder_dim=cfg["encoder_dim"], ctc_hidden=cfg["ctc_hidden"],
@@ -109,30 +164,22 @@ def main() -> int:
     sd = load_file(str(head_dir / "ctc_head.safetensors"))
     head.load_state_dict(sd, strict=True)
     head.eval()
-    print(f"loaded head: step {cfg.get('global_step')}, {sum(v.numel() for v in sd.values())/1e6:.1f}M params")
+    print(f"  [3/3] CTC head fp32: step {cfg.get('global_step')}, {sum(v.numel() for v in sd.values())/1e6:.1f}M params")
 
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    dummy = torch.randn(1, 200, cfg["encoder_dim"])
     with torch.no_grad():
         torch.onnx.export(
-            head, (dummy,), str(args.output_onnx),
+            head, (torch.randn(1, 200, cfg["encoder_dim"]),), str(ONNX_CTC),
             input_names=["enc_output"], output_names=["logits"],
             dynamic_axes={"enc_output": {0: "batch", 1: "time"}, "logits": {0: "batch", 1: "time"}},
             opset_version=17, do_constant_folding=True, dynamo=False,
         )
-    print(f"exported {args.output_onnx.name} ({args.output_onnx.stat().st_size/2**20:.1f} MiB)")
 
-    from transformers import AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(str(glm_asr_model_dir()), trust_remote_code=True)
+    write_token_table(tok, cfg["vocab_size"], head.blank_id, TOKENS_PATH)
 
-    tok = AutoTokenizer.from_pretrained(str(resolve_snapshot(MODEL_ID, "GLM_ASR_MODEL_DIR")),
-                                        trust_remote_code=True)
-    write_token_table(tok, cfg["vocab_size"], head.blank_id, args.output_tokens)
-    print(f"tokens -> {args.output_tokens}")
-
-    import numpy as np
     import onnxruntime as ort
 
-    sess = ort.InferenceSession(str(args.output_onnx), providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(str(ONNX_CTC), providers=["CPUExecutionProvider"])
     ok = True
     for T in (65, 156, 325):
         x = torch.randn(1, T, cfg["encoder_dim"])
@@ -142,7 +189,19 @@ def main() -> int:
         cos = float(ref.ravel() @ hyp.ravel() / (np.linalg.norm(ref) * np.linalg.norm(hyp)))
         gate = cos >= 0.9999
         ok &= gate
-        print(f"T={T:4d}  cosine={cos:.7f}  {'PASS' if gate else 'FAIL'}")
+        print(f"    T={T:4d} cosine={cos:.7f} {'PASS' if gate else 'FAIL'}")
+    return ok
+
+
+def main() -> int:
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    model_dir = glm_asr_model_dir()
+    head_dir = resolve_snapshot(CTC_HEAD_REPO, "GLM_CTC_HEAD_DIR")
+
+    export_encoder(model_dir)
+    ok = export_ctc(head_dir)
+    print(f"tokens -> {TOKENS_PATH}")
+    print("GATE:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
 
