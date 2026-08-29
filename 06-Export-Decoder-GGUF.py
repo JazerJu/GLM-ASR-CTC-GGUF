@@ -12,7 +12,7 @@ from export_config import (
     CONVERT_HF_TO_GGUF,
     DECODER_GGUF_FP16,
     DECODER_HF_DIR,
-    GLM_ASR_MODEL_DIR,
+    glm_asr_model_dir,
 )
 
 
@@ -25,7 +25,7 @@ def main():
         print(f"HF model already exists at {hf_safetensors}. Skipping extraction.")
     else:
         print("Loading GLM-ASR model.safetensors...")
-        source = str(GLM_ASR_MODEL_DIR / "model.safetensors")
+        source = str(glm_asr_model_dir() / "model.safetensors")
         full_state = load_file(source)
 
         llm_weights = {}
@@ -38,7 +38,7 @@ def main():
 
         from transformers import LlamaConfig, LlamaForCausalLM
 
-        with open(GLM_ASR_MODEL_DIR / "config.json", encoding="utf-8") as f:
+        with open(glm_asr_model_dir() / "config.json", encoding="utf-8") as f:
             config_full = json.load(f)
 
         text_cfg = config_full["text_config"]
@@ -51,7 +51,7 @@ def main():
 
         for fname in ("tokenizer.json", "tokenizer_config.json",
                       "generation_config.json"):
-            src = GLM_ASR_MODEL_DIR / fname
+            src = glm_asr_model_dir() / fname
             dst = DECODER_HF_DIR / fname
             if src.exists():
                 shutil.copy(src, dst)

@@ -7,7 +7,7 @@ import torch
 from transformers import AutoModel, AutoProcessor
 
 sys.path.insert(0, os.path.dirname(__file__))
-from export_config import EXPORT_DIR, GLM_ASR_MODEL_DIR
+from export_config import EXPORT_DIR, glm_asr_model_dir
 
 ONNX_ENCODER = EXPORT_DIR / "GLM-ASR-Encoder.fp32.onnx"
 ONNX_PROJECTOR = EXPORT_DIR / "GLM-ASR-Projector.fp16.onnx"
@@ -41,7 +41,7 @@ def main():
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
     processor = AutoProcessor.from_pretrained(
-        str(GLM_ASR_MODEL_DIR), trust_remote_code=True, local_files_only=True
+        str(glm_asr_model_dir()), trust_remote_code=True, local_files_only=True
     )
     feature_extractor = processor.feature_extractor
 
@@ -52,7 +52,7 @@ def main():
     print(f"  input_features shape: {dummy_features.shape}")
 
     model = AutoModel.from_pretrained(
-        str(GLM_ASR_MODEL_DIR),
+        str(glm_asr_model_dir()),
         trust_remote_code=True,
         torch_dtype=torch.float32,
         local_files_only=True,

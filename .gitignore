@@ -9,3 +9,6 @@ __pycache__/
 logs/
 ctc-trained/
 audio_tower.*
+bench_fleurs.py
+test_simplification.py
+input.mp3

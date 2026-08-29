@@ -12,15 +12,20 @@ Export and run a **frozen GLM-ASR-Nano encoder + our CTC head**. Official encode
 
 Do **not** vendor official safetensors here. Conversion reads the official repo + `ctc_head.safetensors`.
 
-## Export
+## Export pipeline (numbered, each step self-contained)
 
 ```bash
-# 1. encoder / projector ONNX  2. CTC ONNX from our head  3. int4  4. decoder GGUF q5_k_m
-python 02-Export-Encoder-ONNX.py
-python 01b-Export-CTC-ONNX-Phase2.py --ckpt path/to/aligned.pt   # or load HF safetensors
-python 01c-Quantize-CTC-Int4.py
-python 04-Export-Decoder-GGUF-FP16.py
+python 01-Export-Encoder-ONNX.py    # official encoder/projector -> fp32 ONNX (gate: internal)
+python 02-Export-CTC-ONNX.py        # our CTC head (HF safetensors) -> fp32 ONNX + tokens (gate: cosine >= 0.9999)
+python 03-Quantize-CTC-Int4.py --input model/GLM-ASR-CTC-Final134k.fp32.onnx --output model/GLM-ASR-CTC-Final134k.q4.onnx
+python 06-Export-Decoder-GGUF.py    # official LLM -> q5_k_m GGUF (needs llama.cpp convert script)
+
+# Windows iGPU / DirectML extras:
+python 04-Optimize-ONNX.py          # bert fusion on fp32 (gated; skips on failure)
+python 05-To-FP16.py                # fp16 from RAW fp32 (DML has no MatMulNBits)
 ```
+
+Env overrides: `GLM_ASR_MODEL_DIR`, `GLM_CTC_HEAD_DIR` point at local copies of the HF repos; `LLAMA_CPP_DIR` at a llama.cpp checkout.
 
 ## Infer
 

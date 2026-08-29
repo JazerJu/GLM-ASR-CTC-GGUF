@@ -1,0 +1,8 @@
+torch
+transformers
+onnx
+onnxruntime
+librosa
+soundfile
+numpy
+pypinyin
