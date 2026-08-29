@@ -1,0 +1,11 @@
+model/
+*.onnx
+*.onnx.data
+*.gguf
+*.pt
+__pycache__/
+*.pyc
+.venv/
+logs/
+ctc-trained/
+audio_tower.*
