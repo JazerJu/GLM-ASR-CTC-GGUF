@@ -150,7 +150,7 @@ class ASREngineConfig:
         max_hotwords: 召回并发送给 LLM 的最大热词数
         sample_rate: 音频采样率
         onnx_provider: 推理后端 (CPU, CUDA, DML, TensorRT)
-        ctc_topk: CTC 解码时的 Top-K 深度
+        ctc_topk: CTC 解码时的 Top-K 深度（1 走 argmax 快路径，贪心解码只需要这个）
         dml_pad_to: DML 专用填充长度（秒）
         verbose: 是否打印详细加载日志
     """
@@ -167,7 +167,7 @@ class ASREngineConfig:
     max_hotwords: int = 10
     sample_rate: int = 16000
     onnx_provider: str = 'CPU'  # CPU, CUDA, DML, TensorRT
-    ctc_topk: int = 20
+    ctc_topk: int = 1
     dml_pad_to: int = 30
     llm_use_gpu: bool = True
     vulkan_force_fp32: bool = False

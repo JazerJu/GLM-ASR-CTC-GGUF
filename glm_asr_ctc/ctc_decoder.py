@@ -21,7 +21,7 @@ logger = logging.getLogger("glm_asr_ctc")
 
 
 FRAME_SHIFT_SECONDS = 0.02
-DEFAULT_CTC_TOPK = 20
+DEFAULT_CTC_TOPK = 1  # 1 走 argmax 快路径；>1 才做完整 log_softmax + top-k
 
 
 def load_ctc_tokens(filename: str | Path) -> Dict[int, str]:
@@ -181,6 +181,13 @@ class CTCDecoder:
         self.last_logits = logits.astype(np.float32, copy=False) if keep_logits else None
 
         k = min(max(1, int(top_k or DEFAULT_CTC_TOPK)), logits.shape[-1])
+        if k == 1:
+            # 贪心解码只消费 top-1 的下标。top-k 其余各列和 CTCResult.score 在
+            # radar 删除后已无任何读者，而完整 log_softmax + top-k 在 30s 音频的
+            # 1504x59264 logits 上要 ~550ms（5070 Ti），argmax 只要 ~16ms，
+            # 输出逐字一致。log-prob 一律填 0（score=1.0）只为保持接口形状。
+            idx = logits.argmax(axis=-1).astype(np.int64, copy=False)
+            return np.zeros((idx.shape[0], 1), dtype=np.float32), idx[:, None]
         # 纯 numpy 的 log_softmax + top-k。这里原本只为两行调用就 import 了
         # PyTorch，使整个 ONNX 运行时被迫依赖它 —— 而导出 ONNX 的意义正是
         # 运行时不需要 PyTorch。数值等价（都先减逐行最大值做稳定化），

@@ -45,9 +45,20 @@ class LLMDecoder:
         asr_decoder = llama.ASRStreamDecoder(self.models.vocab, reporter if stream_output else None)
         seed = int(np.random.randint(0, 2**31 - 1))
 
+        ctx_ptr = self.models.ctx.ptr
+        n_vocab = llama.llama_vocab_n_tokens(self.models.vocab)
+        # temperature=0 时绕开 llama_sampler_sample：它每次调用都要把 n_vocab 个 logits 装成
+        # llama_token_data 候选数组（59k 词表 ~0.18ms、152k ~0.21ms），greedy 只是在上面线性扫一遍；
+        # 对同一块内存直接 numpy argmax 只要 ~17µs，每 token 省约 10%。llama_get_logits_ith 内部会
+        # synchronize；指针指向 llama.cpp 自己的缓冲区，下一次 decode 会覆盖，必须当场取完。
+        def pick_greedy():
+            logits = np.ctypeslib.as_array(llama.llama_get_logits_ith(ctx_ptr, -1), shape=(n_vocab,))
+            return int(logits.argmax())
+
         with llama.LlamaSampler(temperature=temperature, top_k=top_k, top_p=top_p, seed=seed) as smpl:
+            pick = pick_greedy if temperature <= 0 else (lambda: smpl.sample(self.models.ctx, -1))
             for _ in range(n_predict):
-                token_id = smpl.sample(self.models.ctx, -1)
+                token_id = pick()
 
                 if self.models.ctx.decode_token(token_id) != 0:
                     break

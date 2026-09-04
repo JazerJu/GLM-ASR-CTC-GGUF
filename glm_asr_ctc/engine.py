@@ -34,7 +34,7 @@ class ASREngineConfig:
     max_hotwords: int = 10
     sample_rate: int = 16000
     onnx_provider: str = "CPU"
-    ctc_topk: int = 20
+    ctc_topk: int = 1
     dml_pad_to: int = 30
     llm_use_gpu: bool = True
     n_ctx: int = 4096
