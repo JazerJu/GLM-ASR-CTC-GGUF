@@ -78,7 +78,9 @@ class CTCDecoder:
         similar_threshold: float = 0.72,
         replace_threshold: float = 0.85,
         blank_id: Optional[int] = None,
+        argmax_in_graph: bool = True,
     ):
+        self.argmax_in_graph = argmax_in_graph
         self.model_path = str(model_path)
         self.tokens_path = str(tokens_path)
         self.onnx_provider = onnx_provider.upper()
@@ -116,8 +118,22 @@ class CTCDecoder:
             providers.insert(0, "CUDAExecutionProvider")
         elif self.onnx_provider in ("TENSORRT", "TRT") and "TensorrtExecutionProvider" in available:
             providers.insert(0, "TensorrtExecutionProvider")
-        logger.info(f"[CTC] 加载模型: {os.path.basename(self.model_path)} (Providers: {providers})")
-        return onnxruntime.InferenceSession(self.model_path, sess_options=opts, providers=providers)
+        logger.info(f"[CTC] 加载模型: {os.path.basename(self.model_path)} (Providers: {providers}, argmax_in_graph={self.argmax_in_graph})")
+        if not self.argmax_in_graph:
+            return onnxruntime.InferenceSession(self.model_path, sess_options=opts, providers=providers)
+        # 在图末尾追加 ArgMax，只回传 int64 帧级 id。logits [1,1504,59264] float32 在 30 秒音频上是 356MB，
+        # 每次从显存拷回主机再 argmax 要 ~58ms；进图后 ~12ms，逐帧一致。viterbi 对齐要完整 logits，那条路
+        # 由 engine 传 argmax_in_graph=False。
+        import onnx
+        from onnx import TensorProto, helper
+        m = onnx.load(self.model_path)            # 外置 .onnx.data 一并读入，序列化后不依赖路径
+        out = m.graph.output[0]
+        if out.type.tensor_type.elem_type == TensorProto.INT64:
+            return onnxruntime.InferenceSession(self.model_path, sess_options=opts, providers=providers)
+        m.graph.node.append(helper.make_node("ArgMax", [out.name], ["indices"], axis=-1, keepdims=0))
+        del m.graph.output[:]
+        m.graph.output.append(helper.make_tensor_value_info("indices", TensorProto.INT64, ["batch", "time"]))
+        return onnxruntime.InferenceSession(m.SerializeToString(), sess_options=opts, providers=providers)
 
     def update_hotwords(self, hotwords: List[str]):
         clean_hotwords = [item.strip() for item in (hotwords or []) if item and item.strip()]
@@ -174,6 +190,10 @@ class CTCDecoder:
         logits_out = self.sess.run(None, {self.input_name: enc_output.astype(self.input_dtype, copy=False)})[0]
         if not isinstance(logits_out, np.ndarray):
             raise RuntimeError("CTC ONNX output is not a numpy array")
+        if logits_out.dtype == np.int64:          # ArgMax 已在图里做完，回传的就是帧级 id
+            idx = (logits_out[0] if logits_out.ndim == 2 else logits_out).astype(np.int64, copy=False)
+            self.last_logits = None
+            return np.zeros((idx.shape[0], 1), dtype=np.float32), idx[:, None]
 
         logits = logits_out[0] if logits_out.ndim == 3 else logits_out
         if logits.ndim != 2:

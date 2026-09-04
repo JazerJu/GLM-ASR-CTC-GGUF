@@ -104,6 +104,7 @@ class Models:
             similar_threshold=self.config.similar_threshold,
             replace_threshold=self.config.replace_threshold,
             blank_id=self.config.ctc_blank_id,
+            argmax_in_graph=(getattr(self.config, "aligner", "nw") != "viterbi"),
         )
 
         vprint("[6/6] 初始化 GLM prompt builder...", verbose)
